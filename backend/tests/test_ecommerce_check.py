@@ -100,3 +100,80 @@ def test_stripe_y_paypal_siguen_reconociendose():
     html = HTML_BASE.format(extra='<script src="https://js.stripe.com/v3/"></script>')
     resultado = comprobar_ecommerce(pagina(html))
     assert resultado["datos"]["pasarela_detectada"] == "Stripe"
+
+
+# --------------------------------------------------------------------
+# Tienda WooCommerce en inglés (rentabikedlabuela.com, 7 nov 2026):
+# cobraba con Redsys y PayPal y tenía sus condiciones enlazadas en el
+# pie, y Pipo decía que no tenía ni lo uno ni lo otro.
+# --------------------------------------------------------------------
+
+# Fragmentos reales de esa home, recortados a lo que importa.
+HTML_WOOCOMMERCE_EN = """
+<!DOCTYPE html><html lang="en"><head><title>Bike Rental</title>
+<link rel='stylesheet' href='https://ejemplo.com/wp-content/plugins/woocommerce-paypal-payments/assets/ppcp-blocks.css'>
+<!-- This site is powered by WooCommerce Redsys Gateway Light v.7.0.2 -->
+</head><body>
+<footer>
+<a href="https://ejemplo.com/legal-notices/">Legal Notices</a>
+<a href="https://ejemplo.com/cancellation-policy-and-rental-conditions/">Cancellation Policy and Rental Conditions</a>
+</footer>
+</body></html>
+"""
+
+
+def test_reconoce_las_condiciones_de_alquiler_en_ingles():
+    resultado = comprobar_ecommerce(pagina(HTML_WOOCOMMERCE_EN, url="https://ejemplo.com/"))
+    assert resultado["datos"]["tiene_condiciones_venta"] is True
+
+
+def test_reconoce_la_pasarela_de_woocommerce_aunque_su_script_no_este_en_la_home():
+    """
+    WooCommerce solo carga paypal.com/sdk o sis.redsys.es en el pago,
+    nunca en la home. Lo que sí sale en todas las páginas son los
+    estilos y el comentario del plugin.
+    """
+    resultado = comprobar_ecommerce(pagina(HTML_WOOCOMMERCE_EN, url="https://ejemplo.com/"))
+    assert resultado["datos"]["pasarela_detectada"] in ("PayPal", "Redsys")
+    assert resultado["estado"] != "ambar" or "forma de pago" not in resultado["detalle"]
+
+
+def test_lee_los_metodos_de_pago_que_publica_woocommerce():
+    """
+    La lista "availablePaymentMethods" es la de métodos ACTIVOS en la
+    tienda: la señal más directa. "bacs" es transferencia bancaria.
+    """
+    html = HTML_BASE.format(extra='<script>var d={"availablePaymentMethods":["redsys","bacs"]};</script>')
+    resultado = comprobar_ecommerce(pagina(html))
+    assert resultado["datos"]["pasarela_detectada"] == "Redsys"
+    assert resultado["datos"]["tiene_pago_manual"] is True
+
+
+def test_solo_transferencia_en_woocommerce_cuenta_como_pago_manual():
+    html = HTML_BASE.format(extra='<script>var d={"availablePaymentMethods":["bacs"]};</script>')
+    resultado = comprobar_ecommerce(pagina(html))
+    assert resultado["datos"]["pasarela_detectada"] is None
+    assert resultado["datos"]["tiene_pago_manual"] is True
+    assert resultado["estado"] == "verde"
+
+
+def test_un_carrito_vacio_sin_metodos_no_inventa_una_pasarela():
+    """Que la lista exista pero esté vacía no es señal de nada."""
+    html = HTML_BASE.format(extra='<script>var d={"availablePaymentMethods":[]};</script>')
+    resultado = comprobar_ecommerce(pagina(html))
+    assert resultado["datos"]["pasarela_detectada"] is None
+    assert resultado["datos"]["tiene_pago_manual"] is False
+
+
+def test_que_la_home_no_tenga_datos_de_producto_no_baja_la_nota():
+    """
+    Los datos estructurados de producto van en cada ficha, no en la
+    home, y la home es lo único que mira Pipo. rentabikedlabuela.com los
+    tiene en sus fichas (Product + Offer) y salía en ámbar por no
+    tenerlos en la home. El texto tampoco puede decir que los publica.
+    """
+    resultado = comprobar_ecommerce(pagina(HTML_WOOCOMMERCE_EN, url="https://ejemplo.com/"))
+    assert resultado["datos"]["tiene_datos_producto"] is False
+    assert resultado["estado"] == "verde"
+    assert "publica datos estructurados" not in resultado["detalle"]
+    assert "no se han revisado" in resultado["detalle"]

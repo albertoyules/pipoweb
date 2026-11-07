@@ -37,6 +37,35 @@ ESPERA_REINTENTO_SEGUNDOS = 1.5
 # mira lo público.
 USER_AGENT_PIPO = "Mozilla/5.0 (compatible; PipoBot/1.0; +https://pipoweb.com)"
 
+# Cuánto se espera a la home: 5 s para CONECTAR, 15 s para que conteste.
+#
+# Son dos esperas distintas a propósito. Un servidor que no existe o no
+# acepta conexiones falla en la primera, y eso se sigue sabiendo rápido.
+# Pero un WordPress con tienda, reservas e idiomas y sin caché tarda en
+# MONTAR la página aunque el servidor esté perfectamente vivo: medido el
+# 7 nov 2026 con rentabikedlabuela.com, 3,6-5 s solo hasta el primer
+# byte, en todas sus páginas. Con un único límite de 5 s, Pipo la daba
+# unas veces por leída y otras no (77/100 en una pasada, 8 de 12 checks
+# en sin_datos en la siguiente) — o sea, justo con una web lenta, Pipo
+# no podía decir nada, ni siquiera que es lenta.
+TIMEOUT_PAGINA = httpx.Timeout(15.0, connect=5.0)
+
+
+def describir_error_de_red(error: httpx.RequestError) -> str:
+    """
+    Texto legible para el informe a partir de un fallo de httpx.
+
+    Hace falta porque las excepciones de timeout de httpx llegan SIN
+    mensaje: str(error) es "", y el informe enseñaba "No hemos podido
+    leer la web ()." — un paréntesis vacío que no explica nada al dueño
+    del negocio ni a quien tiene que diagnosticarlo.
+    """
+    if isinstance(error, httpx.ConnectTimeout):
+        return "el servidor no aceptó la conexión a tiempo"
+    if isinstance(error, httpx.TimeoutException):
+        return "la web tardó demasiado en responder"
+    return str(error) or f"fallo de conexión ({type(error).__name__})"
+
 # Contenedores típicos de las webs que se dibujan con JavaScript en el
 # navegador (React, Vue, Angular, Next...). Si la página trae uno de
 # estos y casi nada de texto, lo que hemos descargado es el envoltorio
@@ -88,7 +117,7 @@ def parece_dibujada_con_javascript(html: str) -> bool:
     return len(texto_visible) < MINIMO_TEXTO_VISIBLE
 
 
-async def _intentar_una_vez(host: str, timeout: float) -> dict:
+async def _intentar_una_vez(host: str, timeout: httpx.Timeout) -> dict:
     """Un único intento de descarga contra un host concreto, sin reintentos."""
     url = f"https://{host}"
     try:
@@ -101,7 +130,11 @@ async def _intentar_una_vez(host: str, timeout: float) -> dict:
     except httpx.RequestError as error:
         return {
             "ok": False,
-            "error": str(error),
+            "error": describir_error_de_red(error),
+            # Distingue "el servidor está ahí pero va lento" de "no hay
+            # servidor": en el primer caso probar la otra variante del
+            # www no sirve de nada (ver obtener_pagina).
+            "lento": isinstance(error, httpx.ReadTimeout),
             "status_code": None,
             "url": url,
             "html": "",
@@ -141,7 +174,7 @@ async def _intentar_una_vez(host: str, timeout: float) -> dict:
     }
 
 
-async def _descargar(host: str, timeout: float) -> dict:
+async def _descargar(host: str, timeout: httpx.Timeout) -> dict:
     """
     Descarga con un reintento si el primer intento da un código
     típico de bloqueo temporal (ver CODIGOS_REINTENTABLES). No es
@@ -162,7 +195,7 @@ async def _descargar(host: str, timeout: float) -> dict:
     return await _intentar_una_vez(host, timeout)
 
 
-async def obtener_pagina(dominio: str, timeout: float = 5.0) -> dict:
+async def obtener_pagina(dominio: str, timeout: httpx.Timeout = TIMEOUT_PAGINA) -> dict:
     """
     Descarga la home por HTTPS. Devuelve siempre un diccionario con
     'ok' para que quien lo use sepa de un vistazo si hubo error, sin
@@ -182,6 +215,12 @@ async def obtener_pagina(dominio: str, timeout: float = 5.0) -> dict:
     """
     resultado = await _descargar(dominio, timeout)
     if resultado["ok"]:
+        return resultado
+
+    # Si el servidor aceptó la conexión y solo tardó en contestar, la
+    # otra variante casi siempre redirige a ese mismo servidor lento:
+    # probarla solo duplicaría la espera (15 s más) para el mismo final.
+    if resultado.get("lento"):
         return resultado
 
     otra_forma = variante_www(dominio)

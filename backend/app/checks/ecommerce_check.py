@@ -70,7 +70,36 @@ PASARELAS_CONOCIDAS = {
     "checkout.adyen.com": "Adyen",
     "klarna.com": "Klarna",
     "amazonpay": "Amazon Pay",
+    # Plugins de pasarela de WooCommerce, reconocidos por su carpeta o
+    # por el comentario que dejan en el HTML. Hacen falta porque
+    # WooCommerce solo carga el script de la pasarela (paypal.com/sdk,
+    # sis.redsys.es...) en el carrito y en el pago, nunca en la home, que
+    # es lo único que Pipo mira. Los estilos y los comentarios del plugin
+    # sí salen en todas las páginas. Visto el 7 nov 2026 en
+    # rentabikedlabuela.com, que cobra con Redsys y PayPal y salía como
+    # "sin forma de pago identificable".
+    "woocommerce-paypal-payments": "PayPal",
+    "woocommerce redsys gateway": "Redsys",
+    "woo-redsys-gateway": "Redsys",
+    "woocommerce-redsys": "Redsys",
+    "woocommerce-gateway-stripe": "Stripe",
+    "woocommerce-payments": "WooPayments",
 }
+
+# Identificadores de método de pago que WooCommerce publica en la propia
+# página ("availablePaymentMethods":["redsys","bacs","ppcp"]): es la
+# lista de métodos ACTIVOS en la tienda, la señal más directa posible.
+# Los de pago manual (bacs, cod, cheque) no son una pasarela, pero
+# demuestran igual que la tienda explica cómo se cobra.
+METODOS_WOOCOMMERCE_PASARELA = {
+    "redsys": "Redsys",
+    "ppcp": "PayPal",
+    "ppcp-gateway": "PayPal",
+    "paypal": "PayPal",
+    "stripe": "Stripe",
+    "woocommerce_payments": "WooPayments",
+}
+METODOS_WOOCOMMERCE_MANUALES = ("bacs", "cod", "cheque")
 
 PALABRAS_CONDICIONES_VENTA = (
     "condiciones de venta",
@@ -84,6 +113,25 @@ PALABRAS_CONDICIONES_VENTA = (
     "derecho de desistimiento",
     "terms of sale",
     "return policy",
+    # Variantes reales que no estaban, sobre todo de tiendas en inglés o
+    # de negocios de alquiler y reservas, donde lo que la ley pide como
+    # "condiciones de venta" se llama condiciones de alquiler y política
+    # de cancelación. Visto el 7 nov 2026: rentabikedlabuela.com enlaza
+    # "Cancellation Policy and Rental Conditions" en el pie y salía
+    # acusada de no tener condiciones.
+    "terms and conditions",
+    "terms & conditions",
+    "terms-and-conditions",
+    "términos y condiciones",
+    "terminos y condiciones",
+    "condiciones generales",
+    "rental conditions",
+    "condiciones de alquiler",
+    "cancellation policy",
+    "política de cancelación",
+    "politica de cancelacion",
+    "refund policy",
+    "allgemeine geschäftsbedingungen",
     # Palabra suelta, no frase: en el contexto de un enlace del footer
     # (título + href ya en minúsculas) es lo bastante específica sin
     # dar falsos positivos con menciones sueltas de "devolver" en el
@@ -127,8 +175,13 @@ def comprobar_ecommerce(pagina: dict) -> dict:
 
     sirve_https = pagina["url"].startswith("https://")
 
+    metodos_woocommerce = _metodos_pago_woocommerce(minusculas)
+
     pasarela_detectada = next(
         (nombre for fragmento, nombre in PASARELAS_CONOCIDAS.items() if fragmento in minusculas),
+        None,
+    ) or next(
+        (METODOS_WOOCOMMERCE_PASARELA[m] for m in metodos_woocommerce if m in METODOS_WOOCOMMERCE_PASARELA),
         None,
     )
 
@@ -136,7 +189,9 @@ def comprobar_ecommerce(pagina: dict) -> dict:
     # transferencia bancaria" suele estar en un párrafo del checkout o
     # de la ficha de envío/pago, no necesariamente en un <a>.
     texto_visible = soup.get_text(" ", strip=True).lower()
-    tiene_pago_manual = any(p in texto_visible for p in PALABRAS_PAGO_MANUAL)
+    tiene_pago_manual = any(p in texto_visible for p in PALABRAS_PAGO_MANUAL) or any(
+        m in METODOS_WOOCOMMERCE_MANUALES for m in metodos_woocommerce
+    )
 
     texto_enlaces = " ".join(
         f"{enlace.get_text(' ', strip=True)} {enlace.get('href', '')}".lower()
@@ -155,6 +210,19 @@ def comprobar_ecommerce(pagina: dict) -> dict:
     }
 
     return _evaluar(datos)
+
+
+def _metodos_pago_woocommerce(html_minusculas: str) -> list[str]:
+    """
+    Lee la lista "availablePaymentMethods" que WooCommerce incrusta en
+    la página (sus bloques de carrito la publican para el navegador).
+    Devuelve los identificadores tal cual, p. ej. ["redsys", "bacs",
+    "ppcp"], o una lista vacía si la página no la trae.
+    """
+    coincidencia = re.search(r'"availablepaymentmethods"\s*:\s*\[([^\]]*)\]', html_minusculas)
+    if not coincidencia:
+        return []
+    return re.findall(r'"([a-z0-9_\-]+)"', coincidencia.group(1))
 
 
 def _tiene_schema_product(soup: BeautifulSoup) -> bool:
@@ -216,24 +284,28 @@ def _evaluar(datos: dict) -> dict:
             datos=datos,
         )
 
-    if not datos["tiene_datos_producto"]:
-        return _resultado(
-            estado="ambar",
-            prioridad="baja",
-            detalle=(
-                "No se detectan datos estructurados de producto (schema.org/Product): sin ellos, "
-                "Google no puede mostrar precio o disponibilidad directamente en el buscador."
-            ),
-            datos=datos,
-        )
-
+    # Los datos estructurados de producto ya NO bajan a ámbar. Se ponen
+    # en la ficha de cada producto, no en la home, y la home es lo único
+    # que Pipo descarga: no encontrarlos ahí no dice nada de la tienda.
+    # Comprobado el 7 nov 2026 con rentabikedlabuela.com: su home no los
+    # tiene (lo normal) y sus fichas sí (Product + Offer), y Pipo la
+    # dejaba en ámbar por ello. Si aparecen en la home se dice; si no,
+    # se avisa de que no se han mirado, sin contarlo como fallo.
     forma_de_pago = datos["pasarela_detectada"] or "pago manual (transferencia/contra reembolso)"
+    nota_producto = (
+        " y publica datos estructurados de producto."
+        if datos["tiene_datos_producto"]
+        else (
+            ". Los datos estructurados de producto (precio y disponibilidad en Google) van en "
+            "cada ficha y no se han revisado: Pipo solo mira la página de inicio."
+        )
+    )
     return _resultado(
         estado="verde",
         prioridad="baja",
         detalle=(
-            f"La tienda sirve HTTPS, tiene condiciones de venta enlazadas, ofrece una forma de "
-            f"pago identificable ({forma_de_pago}) y publica datos estructurados de producto."
+            f"La tienda sirve HTTPS, tiene condiciones de venta enlazadas y ofrece una forma de "
+            f"pago identificable ({forma_de_pago}){nota_producto}"
         ),
         datos=datos,
     )

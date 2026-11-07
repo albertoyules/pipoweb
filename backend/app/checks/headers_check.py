@@ -26,7 +26,7 @@ import asyncio
 import httpx
 
 from app.checks import pagina
-from app.checks.pagina import CODIGOS_REINTENTABLES, USER_AGENT_PIPO
+from app.checks.pagina import CODIGOS_REINTENTABLES, TIMEOUT_PAGINA, USER_AGENT_PIPO, describir_error_de_red
 
 # Nombre de la cabecera -> qué protege, en una frase que se pueda
 # mostrar tal cual en el informe.
@@ -75,7 +75,7 @@ def _cookies_sin_flags_seguras(respuesta: httpx.Response) -> list[str]:
     return nombres_con_problema
 
 
-async def _pedir(url: str, timeout: float) -> httpx.Response:
+async def _pedir(url: str, timeout: httpx.Timeout) -> httpx.Response:
     """Una única petición, sin reintentos. Puede lanzar httpx.RequestError."""
     async with httpx.AsyncClient(
         follow_redirects=True,
@@ -85,7 +85,7 @@ async def _pedir(url: str, timeout: float) -> httpx.Response:
         return await cliente.get(url)
 
 
-async def comprobar_headers(dominio: str, timeout: float = 5.0) -> dict:
+async def comprobar_headers(dominio: str, timeout: httpx.Timeout = TIMEOUT_PAGINA) -> dict:
     """
     Pide la home del dominio por HTTPS y examina qué cabeceras de
     seguridad trae la respuesta. Devuelve el mismo formato que el
@@ -113,7 +113,7 @@ async def comprobar_headers(dominio: str, timeout: float = 5.0) -> dict:
         return _resultado(
             estado="sin_datos",
             prioridad="baja",
-            detalle=f"No hemos podido leer las cabeceras de la web ({error}). No cuenta para la nota.",
+            detalle=f"No hemos podido leer las cabeceras de la web ({describir_error_de_red(error)}). No cuenta para la nota.",
         )
 
     # Un 403/500 es la página de error de un WAF o del propio servidor,

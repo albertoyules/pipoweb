@@ -195,3 +195,111 @@ def test_si_la_ia_se_deja_un_check_el_cliente_no_lo_pierde():
     verificados = _hallazgos_verificados(incompleto, checks)
     assert [h["check"] for h in verificados] == ["ssl", "dns"]
     assert "detalle de dns" in verificados[1]["explicacion_llana"]
+
+
+# --------------------------------------------------------------------
+# Política de cookies en singular (rentabikedlabuela.com, 7 nov 2026)
+# --------------------------------------------------------------------
+
+def test_reconoce_la_politica_de_cookies_en_ingles_en_singular():
+    """
+    Complianz enlaza "Cookie Policy (EU)" a /cookie-policy-eu/. Ni el
+    texto ni la dirección contienen "cookies" en plural, que era lo
+    único que se buscaba.
+    """
+    from app.checks.privacidad_check import comprobar_privacidad
+
+    html = """<html lang="en"><body><footer>
+    <a href="/legal-notices/">Legal Notices</a>
+    <a href="/privacy-policy/">Privacy Policy</a>
+    <a href="/cookie-policy-eu/">Cookie Policy (EU)</a>
+    </footer></body></html>"""
+    resultado = comprobar_privacidad(pagina(html))
+    assert resultado["datos"]["tiene_politica_cookies"] is True
+    assert resultado["estado"] == "verde"
+
+
+def test_un_boton_de_ajustes_de_cookie_no_cuenta_como_politica():
+    """Ampliar la búsqueda no debe convertir cualquier enlace en política."""
+    from app.checks.privacidad_check import comprobar_privacidad
+
+    html = '<html><body><a href="#">Cookie settings</a></body></html>'
+    assert comprobar_privacidad(pagina(html))["datos"]["tiene_politica_cookies"] is False
+
+
+# --------------------------------------------------------------------
+# Una web lenta no es una web caída (rentabikedlabuela.com, 7 nov 2026)
+# --------------------------------------------------------------------
+
+def _cliente_que_falla(error, llamadas):
+    class Cliente:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url):
+            llamadas.append(url)
+            raise error
+    return lambda **k: Cliente()
+
+
+def test_un_timeout_explica_que_paso_en_vez_de_un_parentesis_vacio(monkeypatch):
+    """
+    httpx.ReadTimeout llega sin mensaje: el informe decía "No hemos
+    podido leer la web ()." y no explicaba nada.
+    """
+    import httpx
+    from app.checks import pagina as modulo_pagina
+
+    llamadas = []
+    monkeypatch.setattr(httpx, "AsyncClient", _cliente_que_falla(httpx.ReadTimeout(""), llamadas))
+    resultado = asyncio.run(modulo_pagina.obtener_pagina("ejemplo.es"))
+
+    assert resultado["ok"] is False
+    assert resultado["error"] == "la web tardó demasiado en responder"
+
+
+def test_si_el_servidor_solo_va_lento_no_se_prueba_la_otra_variante(monkeypatch):
+    """
+    El servidor aceptó la conexión y tardó en contestar: el www casi
+    siempre lleva al mismo servidor, y probarlo solo duplicaba la espera.
+    """
+    import httpx
+    from app.checks import pagina as modulo_pagina
+
+    llamadas = []
+    monkeypatch.setattr(httpx, "AsyncClient", _cliente_que_falla(httpx.ReadTimeout(""), llamadas))
+    asyncio.run(modulo_pagina.obtener_pagina("ejemplo.es"))
+    assert llamadas == ["https://ejemplo.es"]
+
+
+def test_si_no_se_puede_conectar_se_sigue_probando_la_otra_variante(monkeypatch):
+    """Lo de arriba no debe romper el arreglo del www del 16 ago 2026."""
+    import httpx
+    from app.checks import pagina as modulo_pagina
+
+    llamadas = []
+    monkeypatch.setattr(httpx, "AsyncClient", _cliente_que_falla(httpx.ConnectTimeout(""), llamadas))
+    resultado = asyncio.run(modulo_pagina.obtener_pagina("ejemplo.es"))
+    assert llamadas == ["https://ejemplo.es", "https://www.ejemplo.es"]
+    assert resultado["error"] == "el servidor no aceptó la conexión a tiempo"
+
+
+def test_las_cabeceras_tambien_explican_el_timeout(monkeypatch):
+    import httpx
+    from app.checks.headers_check import comprobar_headers
+
+    monkeypatch.setattr(httpx, "AsyncClient", _cliente_que_falla(httpx.ReadTimeout(""), []))
+    resultado = asyncio.run(comprobar_headers("ejemplo.es"))
+    assert resultado["estado"] == "sin_datos"
+    assert "()" not in resultado["detalle"]
+    assert "tardó demasiado" in resultado["detalle"]
+
+
+def test_a_la_home_se_le_da_margen_para_montar_la_pagina():
+    """
+    Conectar debe seguir fallando rápido (servidor que no existe), pero
+    a un WordPress pesado hay que darle tiempo a contestar.
+    """
+    from app.checks.pagina import TIMEOUT_PAGINA
+
+    assert TIMEOUT_PAGINA.connect <= 5
+    assert TIMEOUT_PAGINA.read >= 10

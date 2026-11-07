@@ -607,6 +607,45 @@ URL sin mirarlo; ahora lo coge del escaneo. El logo de los emails apunta ya a `w
 - Confirmar los cuatro plazos de conservación que se han escrito en `privacidad.html` — son una
   propuesta razonable, pero la decisión es suya.
 
+### ✅ Cuatro falsos positivos y una web lenta: la tienda del tío de Alberto (7 nov 2026)
+
+Primer caso real de "Te lo arreglamos", en familia: `rentabikedlabuela.com`, alquiler de bicis
+en Benajarafe (WordPress + WooCommerce + Elementor + WPML + JetBooking, alojada en el servidor
+de la agencia de SEO que le lleva el posicionamiento, UniversoWeb). Al revisarla a mano salieron
+cinco fallos de Pipo, todos de la familia de siempre:
+
+- **Una web lenta salía como ilegible.** El servidor tarda 3,6-5 s hasta el primer byte (no hay
+  caché de páginas) y `obtener_pagina` cortaba a los 5 s: unas pasadas daban 77/100 y otras 8 de
+  12 checks en `sin_datos`. Ahora `pagina.TIMEOUT_PAGINA` separa las dos esperas: **5 s para
+  conectar** (un servidor muerto se sigue sabiendo rápido) y **15 s para contestar**. Lo usan la
+  descarga de la home y `headers_check`, que pide la home por su cuenta. Si el servidor conectó y
+  solo va lento (`ReadTimeout`), ya no se prueba la otra variante del www: llevaría al mismo
+  servidor y duplicaría la espera.
+- **El error salía vacío**: `httpx.ReadTimeout` no trae mensaje y el informe decía "No hemos
+  podido leer la web ()". Ahora `pagina.describir_error_de_red()` da un texto legible.
+- **Política de cookies en singular**: solo se buscaba "cookies". "Cookie Policy (EU)" de
+  Complianz no contaba, en un check de peso 3.
+- **Condiciones de alquiler**: "Cancellation Policy and Rental Conditions" no se reconocía. Se
+  añadieron variantes en inglés y de negocios de alquiler/reservas.
+- **Pasarelas de WooCommerce**: WooCommerce solo carga el script de la pasarela en el pago, nunca
+  en la home. Ahora se reconocen los plugins (carpeta o comentario en el HTML) y, sobre todo, la
+  lista `availablePaymentMethods` que WooCommerce publica en la página (`bacs` = transferencia).
+- **Datos estructurados de producto buscados en la home**: van en cada ficha. Las fichas de esta
+  tienda los tienen (Product + Offer) y la home no, como cualquier tienda. Ya no bajan a ámbar.
+
+Con los arreglos, sobre la web real: privacidad y tienda pasan a verde. Simulado con `PESOS`, la
+nota sube de 77 a 97 sin que la web cambie nada más que lo que Alberto va a arreglar. Los 3 puntos
+restantes son el aviso de SRI sobre el script de Google Analytics, que **no puede llevar SRI por
+diseño** (Google lo cambia sin aviso). **Pendiente de decisión de Alberto**: tratarlo como nota
+informativa, igual que se hizo con Wix/Shopify, y para todas las webs, no solo esta.
+
+Tests: 11 nuevos en `test_ecommerce_check.py` y `test_no_acusar_de_mas.py`. **128 en verde.**
+
+**Trampa del entorno que costó rato:** el Escritorio está en iCloud con "optimizar
+almacenamiento", y los archivos de `.venv` quedan `dataless`. La primera pasada de `pytest`
+parecía colgada (más de 3 min) y una descarga se midió en 50 s cuando la real era de 4 s. Lanzar
+en segundo plano, dejar terminar una vez y repetir la medida.
+
 ### 🟡 P2 — Monetización (Fase 6 del planning)
 - ✅ **Generador de PDF** con la marca de Pipo — hecho (11 ago 2026). Se eligió **WeasyPrint** sobre ReportLab (la otra opción que dejaba abierta el planning) porque compone el PDF a partir de HTML+CSS, reaprovechando el mismo lenguaje visual de la web en vez de maquetar cada elemento a mano. Detalles:
   - Endpoint `GET /api/informe/{id}/pdf` (ver tabla de endpoints arriba). Genera el informe interpretado si aún no estaba en caché (igual que `/api/informe`) y añade una sección de soluciones solo si `/soluciones` ya se había pedido antes para ese escaneo — no dispara ninguna llamada a la IA que no fuera a hacer falta de todos modos.

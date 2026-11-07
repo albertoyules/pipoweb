@@ -79,7 +79,25 @@ TRACKERS_CONOCIDOS = {
 
 PALABRAS_AVISO_LEGAL = ("aviso legal", "aviso-legal", "legal notice")
 PALABRAS_PRIVACIDAD = ("política de privacidad", "politica de privacidad", "privacy policy", "privacidad")
-PALABRAS_COOKIES = ("cookies", "política de cookies")
+# "cookies" en plural cubre el español ("política de cookies"), pero las
+# webs en inglés y alemán suelen decirlo en SINGULAR: "Cookie Policy",
+# "Cookie-Richtlinie". Hasta el 7 nov 2026 solo se buscaba el plural, y
+# rentabikedlabuela.com (Complianz, enlace "Cookie Policy (EU)" en el
+# pie, href /cookie-policy-eu/) salía acusada de no tener política de
+# cookies en un check de peso 3. Se añaden las frases enteras, no la
+# palabra "cookie" suelta, para que el enlace de un banner del tipo
+# "cookie settings" no cuente como política.
+PALABRAS_COOKIES = (
+    "cookies",
+    "política de cookies",
+    "cookie policy",
+    "cookie-policy",
+    "cookie notice",
+    "cookie-notice",
+    "cookie-richtlinie",
+    "cookie richtlinie",
+    "cookiebeleid",
+)
 
 
 def comprobar_privacidad(pagina: dict) -> dict:
